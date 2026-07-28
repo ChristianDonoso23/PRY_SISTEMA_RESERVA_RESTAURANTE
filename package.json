@@ -1,0 +1,45 @@
+{
+  "name": "sistema-reserva-restaurante",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node backend/server.js",
+    "dev": "nodemon backend/server.js",
+    "setup:rabbit": "node backend/scripts/setup-rabbitmq.js",
+    "consume:notificaciones": "node backend/consumers/notificacionesConsumer.js",
+    "consume:auditoria": "node backend/consumers/auditoriaConsumer.js",
+    "consume:expiracion": "node backend/consumers/expiracionConsumer.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ChristianDonoso23/ProyectoP1_Distribuidas.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/ChristianDonoso23/ProyectoP1_Distribuidas/issues"
+  },
+  "homepage": "https://github.com/ChristianDonoso23/ProyectoP1_Distribuidas#readme",
+  "dependencies": {
+    "amqplib": "^0.10.4",
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.7.1",
+    "morgan": "^1.11.0",
+    "mysql2": "^3.22.3",
+    "passport": "^0.7.0",
+    "passport-google-oauth20": "^2.0.0",
+    "socket.io": "^4.8.3",
+    "winston": "^3.19.0",
+    "winston-daily-rotate-file": "^5.0.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}

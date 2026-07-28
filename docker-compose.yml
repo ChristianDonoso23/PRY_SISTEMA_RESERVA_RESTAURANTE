@@ -1,0 +1,209 @@
+services:
+
+  # ------------------------------------------------------------------
+  # BASES DE DATOS
+  # ------------------------------------------------------------------
+  mysql:
+    image: mysql:8.0
+    container_name: restaurante-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME}
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      # El script se ejecuta automáticamente la PRIMERA vez que se crea el volumen
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - red-restaurante
+
+  mongo:
+    image: mongo:7
+    container_name: restaurante-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - red-restaurante
+
+  # ------------------------------------------------------------------
+  # SERVIDOR DE COLA DE MENSAJES (Lab 5)
+  # ------------------------------------------------------------------
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: restaurante-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBIT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBIT_PASSWORD}
+    ports:
+      - "5672:5672"    # AMQP (para las apps)
+      - "15672:15672"  # UI de administración
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - red-restaurante
+
+  # ------------------------------------------------------------------
+  # BACKEND (2 réplicas, escalamiento horizontal — Lab 6)
+  # ------------------------------------------------------------------
+  backend1:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: restaurante-backend1
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: mysql
+      MONGO_URI: mongodb://mongo:27017/restaurante_auth
+      RABBIT_URL: amqp://${RABBIT_USER}:${RABBIT_PASSWORD}@rabbitmq:5672/%2f
+      INSTANCE_NAME: backend1
+    depends_on:
+      mysql:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - red-restaurante
+
+  backend2:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: restaurante-backend2
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: mysql
+      MONGO_URI: mongodb://mongo:27017/restaurante_auth
+      RABBIT_URL: amqp://${RABBIT_USER}:${RABBIT_PASSWORD}@rabbitmq:5672/%2f
+      INSTANCE_NAME: backend2
+    depends_on:
+      mysql:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - red-restaurante
+
+  # ------------------------------------------------------------------
+  # CONSUMIDORES DE RABBITMQ (Lab 5)
+  # ------------------------------------------------------------------
+  # Nota: usan la misma imagen del backend, solo cambia el comando.
+  # Puedes escalar "notificaciones-worker" (docker compose up --scale
+  # notificaciones-worker=3 -d) para ver el reparto round-robin de
+  # "competing consumers" entre varias instancias.
+  notificaciones-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      RABBIT_URL: amqp://${RABBIT_USER}:${RABBIT_PASSWORD}@rabbitmq:5672/%2f
+      INSTANCE_NAME: notificaciones-worker
+    command: ["node", "backend/consumers/notificacionesConsumer.js"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - red-restaurante
+
+  auditoria-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: restaurante-auditoria-worker
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      RABBIT_URL: amqp://${RABBIT_USER}:${RABBIT_PASSWORD}@rabbitmq:5672/%2f
+    command: ["node", "backend/consumers/auditoriaConsumer.js"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - red-restaurante
+
+  expiracion-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: restaurante-expiracion-worker
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MONGO_URI: mongodb://mongo:27017/restaurante_auth
+      RABBIT_URL: amqp://${RABBIT_USER}:${RABBIT_PASSWORD}@rabbitmq:5672/%2f
+    command: ["node", "backend/consumers/expiracionConsumer.js"]
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - red-restaurante
+
+  # ------------------------------------------------------------------
+  # BALANCEADOR de backend (Lab 6 — NGINX, ip_hash)
+  # ------------------------------------------------------------------
+  balanceador:
+    image: nginx:alpine
+    container_name: restaurante-balanceador
+    restart: unless-stopped
+    volumes:
+      - ./nginx/balanceador.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend1
+      - backend2
+    networks:
+      - red-restaurante
+
+  # ------------------------------------------------------------------
+  # FRONTEND (cliente React + dashboard, servidos por NGINX)
+  # ------------------------------------------------------------------
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: restaurante-frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - balanceador
+    networks:
+      - red-restaurante
+
+networks:
+  red-restaurante:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  mongo_data:
+  rabbitmq_data:

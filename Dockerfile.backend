@@ -1,0 +1,22 @@
+# --- Dockerfile: Backend (API REST + WebSockets) ---
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Copiamos primero los manifiestos para aprovechar la cache de Docker:
+# si no cambian package.json/package-lock.json, Docker no reinstala dependencias
+# en cada build, solo cuando cambia el código fuente.
+COPY package*.json ./
+
+RUN npm ci --omit=dev
+
+# Copiamos el resto del código fuente del backend
+COPY backend ./backend
+COPY database ./database
+
+# Directorio de logs de Winston (se crea si no existe)
+RUN mkdir -p backend/logs
+
+EXPOSE 3000
+
+CMD ["node", "backend/server.js"]

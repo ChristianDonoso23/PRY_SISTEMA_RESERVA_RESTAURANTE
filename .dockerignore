@@ -1,0 +1,10 @@
+node_modules
+**/node_modules
+backend/logs/*.log
+backend/logs/*.json
+.git
+.env
+frontend/cliente/dist
+frontend/cliente/node_modules
+frontend/cliente/.vite
+npm-debug.log

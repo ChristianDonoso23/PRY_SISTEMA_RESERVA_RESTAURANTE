@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Dashboard Administrativo | Restaurante</title>
+	<link rel="stylesheet" href="./css/dashboard.css">
+</head>
+<body>
+	<div class="ambient ambient-a"></div>
+	<div class="ambient ambient-b"></div>
+
+	<main class="dashboard-shell">
+		<header class="hero-panel">
+			<div>
+				<p class="eyebrow">Sistema de Reservación en Tiempo Real</p>
+				<h1>Dashboard administrativo</h1>
+				<p class="hero-copy">Monitoreo operativo de mesas, facturación, tráfico TCP/UDP y actividad reciente del restaurante.</p>
+			</div>
+
+			<div class="hero-metrics">
+				<div class="status-pill" id="connection-status">Sincronizando datos...</div>
+				<div class="clock-card" style="display: flex; flex-direction: column; gap: 4px; padding: 6px 12px;">
+					<span>Token JWT Administrativo</span>
+					<input type="password" id="admin-token-input" placeholder="Pegar token JWT..." style="padding: 4px 8px; border-radius: 4px; border: 1px solid var(--gold-border); background: var(--bg-input); color: white; font-size: 11px; width: 160px; outline: none;">
+				</div>
+				<div class="clock-card">
+					<span>Última actualización</span>
+					<strong id="live-clock">--:--:--</strong>
+				</div>			<div class="date-filter-group">
+				<input type="date" id="date-filter" class="date-input" title="Selecciona una fecha para ver datos de ese día">
+				<button class="filter-button" id="today-button" type="button">Hoy</button>
+			</div>				<button class="refresh-button" id="refresh-dashboard" type="button">Actualizar</button>
+			</div>
+		</header>
+
+		<section class="kpi-grid" id="kpi-grid"></section>
+
+		<section class="content-grid">
+			<article class="panel panel-full-width">
+				<div class="panel-head">
+					<div>
+						<p class="panel-kicker">Estado operativo</p>
+						<h2>Mesas y ocupación</h2>
+					</div>
+					<span class="panel-badge" id="occupancy-badge">Cargando...</span>
+				</div>
+				<div id="status-chart" class="chart-stack"></div>
+			</article>
+		</section>
+
+		<section class="content-grid content-grid-bottom">
+			<article class="panel panel-feed">
+				<div class="panel-head">
+					<div>
+						<p class="panel-kicker">Gestión de pagos</p>
+						<h2>Reservas Pendientes de Confirmación</h2>
+					</div>
+					<div class="panel-actions">
+						<span class="panel-badge" id="pending-badge">0 pendientes</span>
+						<button class="action-button" id="release-all-tables" type="button">Liberar todas las mesas</button>
+					</div>
+				</div>
+				<div id="pending-reservas-list" class="pending-list"></div>
+			</article>
+
+			<article class="panel panel-feed">
+				<div class="panel-head">
+					<div>
+						<p class="panel-kicker">Tiempo real</p>
+						<h2>Actividad reciente</h2>
+					</div>
+					<span class="panel-badge" id="last-sync">Esperando actualización</span>
+				</div>
+				<div id="activity-feed" class="activity-feed"></div>
+			</article>
+
+		</section>
+	</main>
+
+	<script src="./js/metrics.js" defer></script>
+	<script src="./js/charts.js" defer></script>
+	<script src="./js/eventsViewer.js" defer></script>
+	<script src="./js/dashboardSocket.js" defer></script>
+	<script src="./js/pendingReservas.js" defer></script>
+</body>
+</html>
