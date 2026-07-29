@@ -88,16 +88,14 @@
 		}
 	}
 
-	if (document.readyState === 'loading') {
-		document.addEventListener('DOMContentLoaded', () => {
-			initializeDatePicker();
-			document.getElementById('refresh-dashboard')?.addEventListener('click', refresh);
-			updateClock();
-			refresh();
-			setInterval(updateClock, 1000);
-			setInterval(refresh, 5000);
-		}, { once: true });
-	} else {
+	// El polling solo arranca una vez que adminAuth.js confirma una sesión
+	// de administrador válida (evento 'admin:ready'), no apenas carga la
+	// página: antes se disparaban pedidos sin token incluso antes de que
+	// el admin pegara uno manualmente.
+	let iniciado = false;
+	function iniciarPolling() {
+		if (iniciado) return;
+		iniciado = true;
 		initializeDatePicker();
 		document.getElementById('refresh-dashboard')?.addEventListener('click', refresh);
 		updateClock();
@@ -105,6 +103,8 @@
 		setInterval(updateClock, 1000);
 		setInterval(refresh, 5000);
 	}
+
+	window.addEventListener('admin:ready', iniciarPolling);
 
 	global.DashboardSocket = { refresh };
 })(window);

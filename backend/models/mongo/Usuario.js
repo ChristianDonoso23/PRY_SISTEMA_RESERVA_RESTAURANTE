@@ -13,6 +13,11 @@ const usuarioSchema = new mongoose.Schema({
     googleId: {
         type: String,
         required: false
+    },
+    role: {
+        type: String,
+        enum: ['cliente', 'admin'],
+        default: 'cliente'
     }
 }, { timestamps: true });
 

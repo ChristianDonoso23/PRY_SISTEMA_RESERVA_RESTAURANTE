@@ -23,9 +23,9 @@ const Reserva = {
     // Verificar si una mesa ya tiene una reserva activa/confirmada
     checkDisponibilidad: async (id_mesa) => {
         const [rows] = await db.query(
-            `SELECT * FROM reservas 
-             WHERE id_mesa = ? 
-               AND estado IN ("pendiente", "confirmada")
+            `SELECT * FROM reservas
+             WHERE id_mesa = ?
+               AND estado IN ("pendiente", "confirmada", "por_cobrar")
                AND (expiracion IS NULL OR NOW() < expiracion)`,
             [id_mesa]
         );

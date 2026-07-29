@@ -12,7 +12,7 @@ const Mesa = {
             r.expiracion
             FROM mesas m
             LEFT JOIN reservas r ON m.id_mesa = r.id_mesa 
-            AND r.estado IN ('pendiente', 'confirmada')
+            AND r.estado IN ('pendiente', 'confirmada', 'por_cobrar')
             AND (r.expiracion IS NULL OR NOW() < r.expiracion)
             ORDER BY m.numero_mesa ASC
         `;
@@ -31,7 +31,7 @@ const Mesa = {
             r.expiracion
             FROM mesas m
             LEFT JOIN reservas r ON m.id_mesa = r.id_mesa 
-            AND r.estado IN ('pendiente', 'confirmada')
+            AND r.estado IN ('pendiente', 'confirmada', 'por_cobrar')
             AND (r.expiracion IS NULL OR NOW() < r.expiracion)
             WHERE m.id_mesa = ?
         `;
@@ -50,7 +50,7 @@ const Mesa = {
                 r.expiracion
             FROM mesas m
             LEFT JOIN reservas r ON m.id_mesa = r.id_mesa 
-            AND r.estado IN ('pendiente', 'confirmada')
+            AND r.estado IN ('pendiente', 'confirmada', 'por_cobrar')
             AND (r.expiracion IS NULL OR NOW() < r.expiracion)
             WHERE m.zona = ?
         `;

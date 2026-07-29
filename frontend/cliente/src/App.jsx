@@ -6,10 +6,20 @@ import './App.css';
 // 1. Inicializar Socket apagado (se conecta manual tras el login)
 const socket = io({ autoConnect: false });
 
+// Decodifica el payload de un JWT sin verificar la firma (solo para leer
+// el rol en el cliente; la verificación real siempre ocurre en el backend).
+function decodeJwtPayload(token) {
+  try {
+    return JSON.parse(atob(token.split('.')[1]));
+  } catch {
+    return null;
+  }
+}
+
 function App() {
   // 2. Estados de Autenticación
-  const [token, setToken] = useState(localStorage.getItem('token'));
-  const [usuario, setUsuario] = useState(() => {
+  const [token] = useState(localStorage.getItem('token'));
+  const [usuario] = useState(() => {
     const saved = localStorage.getItem('usuario');
     return saved ? JSON.parse(saved) : null;
   });
@@ -21,8 +31,11 @@ function App() {
     const urlId = params.get('id');
 
     if (urlToken && urlCorreo && urlId) {
-      const userData = { correo: urlCorreo, id: urlId };
-      
+      // El rol no viaja en la URL del callback de Google (no queremos
+      // exponerlo ahí); lo leemos del propio JWT, que ya lo incluye.
+      const role = decodeJwtPayload(urlToken)?.role || 'cliente';
+      const userData = { correo: urlCorreo, id: urlId, role };
+
       // Guardar sesión idéntico a como lo hace el Auth.jsx tradicional
       localStorage.setItem('token', urlToken);
       localStorage.setItem('usuario', JSON.stringify(userData));
@@ -36,18 +49,27 @@ function App() {
   }, []);
 
   // El cliente ID ahora es el ID real de MongoDB, asegurando trazabilidad
-  const clienteId = usuario?.id; 
+  const clienteId = usuario?.id;
 
   // Estados originales del sistema
   const [mesas, setMesas] = useState([]);
+  const [cargandoMesas, setCargandoMesas] = useState(true);
   const [seleccionadas, setSeleccionadas] = useState([]);
   const [mensaje, setMensaje] = useState({ texto: '', tipo: '' });
   const [horaActual, setHoraActual] = useState(new Date());
   const [factura, setFactura] = useState(null);
   const [mostrarFactura, setMostrarFactura] = useState(false);
-  const [pagoMetodo, setPagoMetodo] = useState('');
   const [cargando, setCargando] = useState(false);
   const [mesaCheckout, setMesaCheckout] = useState(null);
+
+  // Esta app es solo para clientes: si quien inicia sesión es admin, lo
+  // mandamos directo al panel administrativo en vez de mostrarle el plano
+  // de reservas (ver AUDITORIA.md, sección de navegación por rol).
+  useEffect(() => {
+    if (token && usuario?.role === 'admin') {
+      window.location.href = '/admin/';
+    }
+  }, [token, usuario]);
 
   // Funciones de Sesión
   const handleLoginSuccess = (newToken, userData) => {
@@ -78,6 +100,7 @@ function App() {
     socket.connect();
 
     const cargarMesas = async () => {
+      setCargandoMesas(true);
       try {
         const respuesta = await fetch('/api/mesas', {
           headers: { 'Authorization': `Bearer ${token}` }
@@ -88,6 +111,8 @@ function App() {
         }
       } catch (error) {
         console.error("Error de conexión:", error);
+      } finally {
+        setCargandoMesas(false);
       }
     };
 
@@ -113,6 +138,29 @@ function App() {
           : m
       ));
       setSeleccionadas(prev => prev.filter(id => id !== idMesa));
+    });
+
+    // El cliente pidió la cuenta: la mesa sigue ocupada (nadie más se
+    // puede sentar) pero cambia de apariencia a "esperando cobro" hasta
+    // que un admin confirme el pago desde el dashboard.
+    socket.on('mesa-por-cobrar', (data) => {
+      const idMesa = parseInt(data.id_mesa);
+      setMesas(prev => prev.map(m =>
+        m.id_mesa === idMesa ? { ...m, estado: 'por_cobrar' } : m
+      ));
+    });
+
+    // Un admin confirmó el pago de mis reservas: muestra la factura real
+    // que generó el admin (mismo modal que antes usaba el autocheckout)
+    socket.on('reserva-pagada', (data) => {
+      if (String(data.cliente_id || '') === String(clienteId)) {
+        if (data.data) {
+          setFactura({ ...data.data, items: data.items || [] });
+          setMostrarFactura(true);
+        }
+        setMensaje({ texto: '✓ Tu pago fue confirmado. ¡Gracias por tu visita!', tipo: 'success' });
+        setTimeout(() => setMensaje({ texto: '', tipo: '' }), 4000);
+      }
     });
 
     socket.on('mesa-seleccionada', (data) => {
@@ -175,16 +223,13 @@ function App() {
     return () => {
       socket.off('mesa-ocupada');
       socket.off('mesa-liberada');
+      socket.off('mesa-por-cobrar');
+      socket.off('reserva-pagada');
       socket.off('mesa-seleccionada');
       socket.off('mesa-deseleccionada');
       socket.disconnect(); // Previene fugas de memoria y reconexiones fantasmas
     };
   }, [token, clienteId]); // Dependencias: se reconecta si cambia el token
-
-  // Control de Acceso: Renderizado Condicional
-  if (!token) {
-    return <Auth onLoginSuccess={handleLoginSuccess} />;
-  }
 
   // Manejo de Selección Múltiple y Checkout
   const handleMesaClick = (mesa) => {
@@ -215,6 +260,8 @@ function App() {
         ...mesa,
         mesasGrupo: mesasDelCliente.length > 0 ? mesasDelCliente : [mesa]
       });
+    } else if (mesa.estado === 'por_cobrar') {
+      setMensaje({ texto: 'ℹ Esta mesa ya pidió la cuenta; espera a que el administrador confirme el pago.', tipo: 'error' });
     } else {
       setMensaje({ texto: '⚠ La mesa seleccionada no está disponible.', tipo: 'error' });
     }
@@ -257,7 +304,12 @@ function App() {
         }
       }
 
-      setMensaje({ texto: `✓ Reserva Mesa ${numeros_mesas} confirmada. El administrador procesará el pago.`, tipo: 'success' });
+      // Actualización optimista: no esperamos al eco por WebSocket para
+      // que el cliente vea de inmediato que su mesa quedó "esperando cobro"
+      const idsGrupo = mesaCheckout.mesasGrupo.map(m => m.id_mesa);
+      setMesas(prev => prev.map(m => idsGrupo.includes(m.id_mesa) ? { ...m, estado: 'por_cobrar' } : m));
+
+      setMensaje({ texto: `✓ Cuenta solicitada para Mesa ${numeros_mesas}. Un administrador confirmará el pago en caja.`, tipo: 'success' });
       setMesaCheckout(null);
       setMostrarFactura(false);
       setTimeout(() => setMensaje({texto: '', tipo: ''}), 4000);
@@ -336,62 +388,6 @@ function App() {
     }
   };
 
-  // Pedir cuenta
-  const pedirCuenta = async () => {
-    const misMesas = mesas.filter(m => m.estado === 'ocupada' && String(m.cliente_id || '') === String(clienteId));
-    if (misMesas.length === 0) {
-      setMensaje({ texto: 'No tienes mesas ocupadas para pedir cuenta.', tipo: 'error' });
-      return;
-    }
-
-    const id_reservas = misMesas.map(m => m.id_reserva).filter(Boolean);
-    if (id_reservas.length === 0) {
-      setMensaje({ texto: 'No se encontraron reservas válidas para tus mesas.', tipo: 'error' });
-      return;
-    }
-
-    setCargando(true);
-    try {
-      const res = await fetch('/api/facturas/pedir-cuenta', {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}` // JWT inyectado
-        },
-        body: JSON.stringify({ id_reservas, cliente_id: clienteId, nombre_cliente: misMesas[0].nombre_cliente || '', metodo_pago: pagoMetodo || null })
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.message || 'Error al pedir cuenta');
-
-      setMesas(prev => prev.map(m => (
-        id_reservas.includes(m.id_reserva) ? { ...m, estado: 'disponible', cliente_id: null, id_reserva: null, expiracion: null } : m
-      )));
-
-      setFactura({ ...data.data, items: data.items || [] });
-      setMostrarFactura(true);
-      setMensaje({ texto: 'Factura generada. Puedes ver e imprimirla.', tipo: 'success' });
-      setTimeout(() => setMensaje({ texto: '', tipo: '' }), 4000);
-    } catch (error) {
-      console.error('Error pedir cuenta', error);
-      setMensaje({ texto: error.message || 'Error al pedir cuenta', tipo: 'error' });
-    }
-    setCargando(false);
-  };
-
-  useEffect(() => {
-    if (!pagoMetodo) return;
-    const misMesas = mesas.filter(m => m.estado === 'ocupada' && String(m.cliente_id || '') === String(clienteId));
-    if (misMesas.length === 0) return;
-
-    if (!cargando) {
-      const t = setTimeout(() => {
-        pedirCuenta();
-      }, 250);
-      return () => clearTimeout(t);
-    }
-  }, [pagoMetodo]);
-
   const obtenerNumerosSeleccionados = () => {
     if (seleccionadas.length === 0) return 'Haga clic en una mesa del plano';
     const numeros = mesas.filter(m => seleccionadas.includes(m.id_mesa)).map(m => m.numero_mesa);
@@ -402,20 +398,35 @@ function App() {
   const mesasTerraza  = mesas.filter(m => m.zona === 'TERRAZA');
   const mesasVip      = mesas.filter(m => m.zona === 'VIP');
 
+  const etiquetaEstado = (estado) => ({
+    ocupada: 'Ocupada',
+    por_cobrar: 'Esperando cobro',
+    disponible: 'Disponible'
+  }[estado] || estado);
+
   const renderMesa = (mesa) => (
     <div
       key={mesa.id_mesa}
       className={`mesa ${mesa.estado} ${(seleccionadas.includes(mesa.id_mesa) || mesa.seleccionada_global) ? 'seleccionada' : ''}`}
       onClick={() => handleMesaClick(mesa)}
-      title={`Mesa ${mesa.numero_mesa} — ${mesa.estado === 'ocupada' ? 'Ocupada' : 'Disponible'}`}
-      aria-disabled={mesa.estado === 'ocupada' && mesa.cliente_id && String(mesa.cliente_id) !== String(clienteId)}
+      title={`Mesa ${mesa.numero_mesa} — ${etiquetaEstado(mesa.estado)}`}
+      aria-disabled={mesa.estado !== 'disponible' && mesa.cliente_id && String(mesa.cliente_id) !== String(clienteId)}
     >
       <span className="numero-mesa">{mesa.numero_mesa}</span>
       {mesa.estado === 'ocupada' && mesa.expiracion && (
         <span className="timer">{calcularTiempoRestante(mesa.expiracion)}</span>
       )}
+      {mesa.estado === 'por_cobrar' && <span className="mesa-icon-cobro" aria-hidden="true">$</span>}
     </div>
   );
+
+  // Renderizado condicional: se decide acá (al final, después de que TODOS
+  // los hooks ya se llamaron en el mismo orden) para no violar las Rules
+  // of Hooks — antes había un "return <Auth/>" temprano que saltaba por
+  // encima de un useEffect más abajo en el componente.
+  if (!token) {
+    return <Auth onLoginSuccess={handleLoginSuccess} />;
+  }
 
   return (
     <div className="App">
@@ -428,8 +439,9 @@ function App() {
           </div>
           <div className="header-status" style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
             <span className="status-dot"></span>
+            <span className="role-badge">{usuario?.role === 'admin' ? 'Admin' : 'Cliente'}</span>
             <span className="status-text">{usuario?.correo}</span>
-            <button 
+            <button
                 onClick={handleLogout} 
                 style={{ background: '#dc3545', color: 'white', border: 'none', padding: '5px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
             >
@@ -475,15 +487,24 @@ function App() {
               className="plano-img"
             />
 
-            <div className="zona-overlay zona-general">
-              <div className="zona-grid">{mesasGeneral.map(renderMesa)}</div>
-            </div>
-            <div className="zona-overlay zona-terraza">
-              <div className="zona-grid">{mesasTerraza.map(renderMesa)}</div>
-            </div>
-            <div className="zona-overlay zona-vip">
-              <div className="zona-grid">{mesasVip.map(renderMesa)}</div>
-            </div>
+            {cargandoMesas ? (
+              <div className="plano-loading">
+                <span className="spinner spinner-lg"></span>
+                <span>Cargando plano del restaurante…</span>
+              </div>
+            ) : (
+              <>
+                <div className="zona-overlay zona-general">
+                  <div className="zona-grid">{mesasGeneral.map(renderMesa)}</div>
+                </div>
+                <div className="zona-overlay zona-terraza">
+                  <div className="zona-grid">{mesasTerraza.map(renderMesa)}</div>
+                </div>
+                <div className="zona-overlay zona-vip">
+                  <div className="zona-grid">{mesasVip.map(renderMesa)}</div>
+                </div>
+              </>
+            )}
           </div>
         </section>
 
@@ -531,19 +552,9 @@ function App() {
           </form>
 
           {mesas.some(m => m.estado === 'ocupada' && String(m.cliente_id || '') === String(clienteId)) && (
-            <div style={{marginTop: '12px'}}>
-              <div style={{display: 'flex', gap: '8px', alignItems: 'center'}}>
-                <select className="metodo-select" value={pagoMetodo} onChange={e => setPagoMetodo(e.target.value)}>
-                  <option value="">Método de pago (opcional)</option>
-                  <option value="efectivo">Efectivo</option>
-                  <option value="tarjeta">Tarjeta</option>
-                  <option value="transferencia">Transferencia</option>
-                </select>
-                <button className="btn-oro" onClick={pedirCuenta} disabled={cargando}>
-                  {cargando ? (<><span className="spinner"></span> Solicitando...</>) : ('🧾 Pedir cuenta')}
-                </button>
-              </div>
-            </div>
+            <p className="hint-pedir-cuenta">
+              🧾 Haz clic en cualquiera de tus mesas ocupadas para pedir la cuenta.
+            </p>
           )}
         </aside>
       </div>
@@ -627,7 +638,7 @@ function App() {
             </div>
 
             <div className="factura-footer">
-              <span className="factura-metodo">💳 { (factura.metodo_pago || pagoMetodo || 'No especificado').toString().toUpperCase() }</span>
+              <span className="factura-metodo">💳 { (factura.metodo_pago || 'No especificado').toString().toUpperCase() }</span>
               <button className="btn-imprimir" onClick={() => window.print()}>🖨 Imprimir</button>
             </div>
           </div>
@@ -674,8 +685,8 @@ function App() {
 
               <div className="input-group" style={{backgroundColor: '#fff3cd', padding: '12px', borderRadius: '6px', borderLeft: '4px solid #ffc107'}}>
                 <p style={{margin: '0', color: '#856404', fontSize: '14px'}}>
-                  ⏳ <strong>Pendiente de confirmación del administrador</strong><br/>
-                  El administrador procesará el pago en la caja del restaurante.
+                  ⏳ <strong>Tu mesa quedará marcada como "esperando cobro"</strong><br/>
+                  No se libera todavía: un administrador confirmará el pago en la caja del restaurante y recién ahí quedará disponible de nuevo.
                 </p>
               </div>
 

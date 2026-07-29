@@ -26,7 +26,7 @@
 const { getChannel, EVENTS_EXCHANGE } = require('../config/rabbitmq');
 
 // Patrones de eventos que deben reflejarse en tiempo real en TODAS las réplicas
-const PATRONES_REALTIME = ['reserva.expirada', 'reserva.finalizada'];
+const PATRONES_REALTIME = ['reserva.expirada', 'reserva.finalizada', 'reserva.por_cobrar'];
 
 async function iniciarRealtimeBridge(io) {
     const ch = await getChannel();
@@ -49,10 +49,13 @@ async function iniciarRealtimeBridge(io) {
             const routingKey = msg.fields.routingKey;
 
             if (routingKey === 'reserva.expirada') {
-                io.emit('mesa-liberada', { id_mesa: evento.idMesa, motivo: 'expiracion-automatica' });
+                io.emit('mesa-liberada', { id_mesa: evento.id_mesa, motivo: 'expiracion-automatica' });
             }
             if (routingKey === 'reserva.finalizada') {
-                io.emit('mesa-liberada', { id_mesa: evento.idMesa });
+                io.emit('mesa-liberada', { id_mesa: evento.id_mesa });
+            }
+            if (routingKey === 'reserva.por_cobrar') {
+                io.emit('mesa-por-cobrar', { id_mesa: evento.id_mesa, id_reserva: evento.id_reserva });
             }
 
             // No requiere ack porque la cola es exclusiva/autoDelete y su

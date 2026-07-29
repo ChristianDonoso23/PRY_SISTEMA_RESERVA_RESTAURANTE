@@ -80,6 +80,8 @@ CREATE TABLE reservas (
 
         'confirmada',
 
+        'por_cobrar',
+
         'cancelada',
 
         'finalizada'

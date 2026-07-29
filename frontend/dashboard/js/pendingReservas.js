@@ -2,22 +2,67 @@
 
 const API_BASE = '/api';
 
-async function liberarTodasLasMesas() {
-    const button = document.getElementById('release-all-tables');
+// Escapa HTML para evitar XSS almacenado: nombre_cliente proviene del
+// correo que el propio usuario eligió al registrarse (ver AUDITORIA.md,
+// sección 1.4) y se inserta en el DOM de este dashboard administrativo.
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    }[ch]));
+}
 
+function authHeaders() {
+    const token = localStorage.getItem('token');
+    return token ? { 'Authorization': `Bearer ${token}` } : {};
+}
+
+// Pide confirmación con el modal en vez de un confirm() nativo o, peor,
+// ejecutar directo una acción destructiva como "liberar todas las mesas".
+function pedirConfirmacion(titulo, cuerpo) {
+    return new Promise((resolve) => {
+        const modal = document.getElementById('confirm-modal');
+        document.getElementById('confirm-modal-title').textContent = titulo;
+        document.getElementById('confirm-modal-body').textContent = cuerpo;
+        modal.hidden = false;
+
+        const btnAceptar = document.getElementById('confirm-modal-accept');
+        const btnCancelar = document.getElementById('confirm-modal-cancel');
+
+        const cerrar = (resultado) => {
+            modal.hidden = true;
+            btnAceptar.removeEventListener('click', onAceptar);
+            btnCancelar.removeEventListener('click', onCancelar);
+            resolve(resultado);
+        };
+        const onAceptar = () => cerrar(true);
+        const onCancelar = () => cerrar(false);
+
+        btnAceptar.addEventListener('click', onAceptar);
+        btnCancelar.addEventListener('click', onCancelar);
+    });
+}
+
+async function liberarTodasLasMesas() {
+    const confirmado = await pedirConfirmacion(
+        'Liberar todas las mesas',
+        'Esto finaliza TODAS las reservas activas y deja el restaurante completo como disponible. ¿Continuar?'
+    );
+    if (!confirmado) return;
+
+    const button = document.getElementById('release-all-tables');
     if (button) {
         button.disabled = true;
         button.textContent = 'Liberando...';
     }
 
     try {
-        const token = localStorage.getItem('token');
         const response = await fetch(`${API_BASE}/reservas/admin/liberar-todas`, {
             method: 'POST',
-            headers: { 
-                'Content-Type': 'application/json',
-                'Authorization': token ? `Bearer ${token}` : ''
-            }
+            headers: { 'Content-Type': 'application/json', ...authHeaders() }
         });
 
         const data = await response.json();
@@ -26,7 +71,7 @@ async function liberarTodasLasMesas() {
             throw new Error(data.message || 'No se pudieron liberar las mesas');
         }
 
-        alert(data.message || 'Mesas liberadas correctamente');
+        showToast(data.message || 'Mesas liberadas correctamente', 'success');
 
         if (window.DashboardSocket && typeof window.DashboardSocket.refresh === 'function') {
             window.DashboardSocket.refresh();
@@ -34,7 +79,7 @@ async function liberarTodasLasMesas() {
             cargarReservasPendientes();
         }
     } catch (error) {
-        alert(`❌ Error: ${error.message}`);
+        showToast(error.message, 'error');
     } finally {
         if (button) {
             button.disabled = false;
@@ -46,76 +91,105 @@ async function liberarTodasLasMesas() {
 // Cargar reservas pendientes al iniciar
 async function cargarReservasPendientes() {
     try {
-        const token = localStorage.getItem('token');
-        const response = await fetch(`${API_BASE}/reservas/admin/pendientes`, {
-            headers: {
-                'Authorization': token ? `Bearer ${token}` : ''
-            }
-        });
+        const response = await fetch(`${API_BASE}/reservas/admin/pendientes`, { headers: authHeaders() });
         const data = await response.json();
-        
+
         if (data.success && data.data) {
-            renderReservasPendientes(data.data);
-            document.getElementById('pending-badge').textContent = `${data.data.length} pendientes`;
+            const grupos = agruparPorCliente(data.data);
+            renderGruposPendientes(grupos);
+            document.getElementById('pending-badge').textContent = `${data.data.length} reserva(s) en ${grupos.length} cuenta(s)`;
         }
     } catch (error) {
         console.error('Error cargando reservas pendientes:', error);
     }
 }
 
-// Renderizar la lista de reservas pendientes
-function renderReservasPendientes(reservas) {
+// Une en un solo grupo todas las reservas activas de un mismo cliente:
+// así el admin cobra de una vez la cuenta completa de una mesa/grupo de
+// mesas en lugar de confirmar mesa por mesa (ver AUDITORIA.md).
+function agruparPorCliente(reservas) {
+    const porCliente = new Map();
+
+    for (const r of reservas) {
+        const key = String(r.cliente_id || r.nombre_cliente);
+        if (!porCliente.has(key)) {
+            porCliente.set(key, { cliente_id: r.cliente_id, nombre_cliente: r.nombre_cliente, reservas: [] });
+        }
+        porCliente.get(key).reservas.push(r);
+    }
+
+    return Array.from(porCliente.values()).sort((a, b) => {
+        const fechaA = a.reservas[0]?.fecha_reserva || 0;
+        const fechaB = b.reservas[0]?.fecha_reserva || 0;
+        return new Date(fechaB) - new Date(fechaA);
+    });
+}
+
+function badgeEstado(estado) {
+    if (estado === 'por_cobrar') {
+        return '<span class="estado-badge estado-badge-por-cobrar">Pidió la cuenta</span>';
+    }
+    return '<span class="estado-badge estado-badge-pendiente">Activa</span>';
+}
+
+function renderGruposPendientes(grupos) {
     const container = document.getElementById('pending-reservas-list');
-    
-    if (!reservas || reservas.length === 0) {
-        container.innerHTML = '<p style="text-align: center; color: #999; padding: 20px;">No hay reservas pendientes de pago</p>';
+
+    if (!grupos || grupos.length === 0) {
+        container.innerHTML = '<div class="empty-state">No hay reservas pendientes de pago</div>';
         return;
     }
 
-    const html = reservas.map(r => `
-        <div class="pending-item" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; border-bottom: 1px solid #eee; border-radius: 6px; margin-bottom: 10px; background: #f9f9f9;">
-            <div style="flex: 1;">
-                <strong>${r.nombre_cliente}</strong>
-                <p style="margin: 5px 0; color: #666; font-size: 13px;">
-                    Mesa: <span style="font-weight: bold; color: #333;">${r.numero_mesa}</span> (${r.zona})
-                </p>
-                <p style="margin: 0; color: #999; font-size: 12px;">
-                    Reserva: ${new Date(r.fecha_reserva).toLocaleString('es-EC')}
-                </p>
+    const html = grupos.map((grupo) => {
+        const idsReservas = grupo.reservas.map((r) => r.id_reserva);
+        const mesasHtml = grupo.reservas.map((r) => `
+            <span class="pending-mesa-chip">
+                Mesa <strong>${escapeHtml(r.numero_mesa ?? r.id_mesa)}</strong>${r.zona ? ` (${escapeHtml(r.zona)})` : ''}
+                ${badgeEstado(r.estado)}
+            </span>
+        `).join('');
+
+        return `
+            <div class="pending-item">
+                <div class="pending-info">
+                    <div class="pending-info-top">
+                        <strong>${escapeHtml(grupo.nombre_cliente)}</strong>
+                    </div>
+                    <div class="pending-mesas-list">${mesasHtml}</div>
+                    <p class="pending-meta pending-meta-muted">Reserva más reciente: ${escapeHtml(new Date(grupo.reservas[0]?.fecha_reserva).toLocaleString('es-EC'))}</p>
+                </div>
+                <div class="pending-actions">
+                    <select class="metodo-pago-select" data-reservas='${escapeHtml(JSON.stringify(idsReservas))}'>
+                        <option value="">Seleccionar pago...</option>
+                        <option value="efectivo">💵 Efectivo</option>
+                        <option value="tarjeta">💳 Tarjeta</option>
+                        <option value="transferencia">🏦 Transferencia</option>
+                    </select>
+                    <button class="btn-confirmar-pago" data-reservas='${escapeHtml(JSON.stringify(idsReservas))}'>
+                        ✓ Confirmar Pago${idsReservas.length > 1 ? ` (${idsReservas.length} mesas)` : ''}
+                    </button>
+                </div>
             </div>
-            <div style="display: flex; gap: 8px; align-items: center;">
-                <select class="metodo-pago-select" data-id-reserva="${r.id_reserva}" style="padding: 6px; border: 1px solid #ddd; border-radius: 4px; font-size: 12px;">
-                    <option value="">Seleccionar pago...</option>
-                    <option value="efectivo">💵 Efectivo</option>
-                    <option value="tarjeta">💳 Tarjeta</option>
-                    <option value="transferencia">🏦 Transferencia</option>
-                </select>
-                <button class="btn-confirmar-pago" data-id-reserva="${r.id_reserva}" style="padding: 8px 12px; background: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: bold;">
-                    ✓ Confirmar Pago
-                </button>
-            </div>
-        </div>
-    `).join('');
+        `;
+    }).join('');
 
     container.innerHTML = html;
 
-    // Agregar event listeners a los botones
-    document.querySelectorAll('.btn-confirmar-pago').forEach(btn => {
+    document.querySelectorAll('.btn-confirmar-pago').forEach((btn) => {
         btn.addEventListener('click', confirmarPago);
     });
 }
 
-// Confirmar pago y generar factura
+// Confirmar pago y generar factura (una o varias reservas del mismo cliente)
 async function confirmarPago(e) {
-    const btn = e.target;
-    const idReserva = btn.dataset.idReserva;
-    
-    // Obtener método de pago seleccionado
-    const metodoSelect = document.querySelector(`.metodo-pago-select[data-id-reserva="${idReserva}"]`);
+    const btn = e.target.closest('.btn-confirmar-pago');
+    const idReservas = JSON.parse(btn.dataset.reservas);
+
+    const metodoSelect = btn.parentElement.querySelector('.metodo-pago-select');
     const metodoPago = metodoSelect.value;
 
     if (!metodoPago) {
-        alert('⚠️ Selecciona un método de pago');
+        showToast('Selecciona un método de pago', 'error');
         return;
     }
 
@@ -125,9 +199,9 @@ async function confirmarPago(e) {
     try {
         const response = await fetch(`${API_BASE}/facturas/admin/confirmar-pago`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
             body: JSON.stringify({
-                id_reserva: parseInt(idReserva),
+                id_reservas: idReservas,
                 metodo_pago: metodoPago
             })
         });
@@ -138,35 +212,26 @@ async function confirmarPago(e) {
             throw new Error(data.message || 'Error al confirmar pago');
         }
 
-        // Mostrar alerta de éxito
-        alert(`✓ Factura ${data.id_factura} generada exitosamente`);
-
-        // Recargar la lista
+        showToast(`Factura ${data.id_factura} generada exitosamente`, 'success');
         cargarReservasPendientes();
-
     } catch (error) {
-        alert(`❌ Error: ${error.message}`);
+        showToast(error.message, 'error');
         btn.disabled = false;
         btn.textContent = '✓ Confirmar Pago';
     }
 }
 
-// Cargar reservas pendientes cuando la página carga
-document.addEventListener('DOMContentLoaded', () => {
-    // Vincular el campo del Token JWT
-    const tokenInput = document.getElementById('admin-token-input');
-    if (tokenInput) {
-        tokenInput.value = localStorage.getItem('token') || '';
-        tokenInput.addEventListener('input', (e) => {
-            localStorage.setItem('token', e.target.value.trim());
-            cargarReservasPendientes();
-        });
-    }
+// Solo arranca una vez que adminAuth.js confirma sesión de administrador
+let iniciado = false;
+function iniciar() {
+    if (iniciado) return;
+    iniciado = true;
 
     cargarReservasPendientes();
-
     document.getElementById('release-all-tables')?.addEventListener('click', liberarTodasLasMesas);
-    
+
     // Actualizar cada 10 segundos
     setInterval(cargarReservasPendientes, 10000);
-});
+}
+
+window.addEventListener('admin:ready', iniciar);

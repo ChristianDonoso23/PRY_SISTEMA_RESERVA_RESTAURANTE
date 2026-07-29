@@ -31,8 +31,8 @@ router.get('/google/callback',
         const usuario = req.user;
 
         const token = jwt.sign(
-            { id: usuario._id, correo: usuario.correo }, 
-            process.env.JWT_SECRET, 
+            { id: usuario._id, correo: usuario.correo, role: usuario.role || 'cliente' },
+            process.env.JWT_SECRET,
             { expiresIn: '8h' }
         );
 

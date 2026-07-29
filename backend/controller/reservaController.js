@@ -1,9 +1,11 @@
 const MongoReserva = require('../models/mongo/Reserva');
 const SqlReserva = require('../models/Reserva');
+const Mesa = require('../models/Mesa');
 const Evento = require('../models/Evento');
 const db = require('../config/db'); // For direct MySQL operations
 const { broadcast } = require('../services/websocketService');
 const { publicarEvento, programarExpiracionReserva } = require('../services/eventPublisher');
+const { resolverReserva } = require('../services/reservaResolver');
 
 // Helper to map Mongo reservation to look like the SQL representation for compatibility
 const mapForCompatibility = (r) => {
@@ -22,10 +24,10 @@ const mapForCompatibility = (r) => {
 // 1. CREAR RESERVA (POST /api/reservas)
 exports.crearReserva = async (req, res) => {
     const { id_mesa, expiracion } = req.body;
-    
+
     // Identidad del usuario desde el JWT (authMiddleware)
-    const cliente_id = req.userId; 
-    const nombre_cliente = req.correo; 
+    const cliente_id = req.userId;
+    const nombre_cliente = req.correo;
 
     if (!id_mesa) {
         if (global.logger) global.logger.warn('Intento de crear reserva sin id_mesa');
@@ -38,11 +40,20 @@ exports.crearReserva = async (req, res) => {
     }
 
     try {
+        // 0. Validar que la mesa exista realmente antes de reservarla
+        // (evita reservas "fantasma" en Mongo para mesas inexistentes,
+        // que antes fallaban en silencio solo del lado de MySQL por la FK)
+        const mesaExiste = await Mesa.getById(id_mesa);
+        if (!mesaExiste) {
+            if (global.logger) global.logger.warn(`Intento de reservar una mesa inexistente: ${id_mesa}`);
+            return res.status(404).json({ success: false, message: "La mesa indicada no existe" });
+        }
+
         if (global.logger) global.logger.info(`Iniciando reserva para mesa ${id_mesa} por el usuario ${nombre_cliente}`);
 
         // 1. Limpiar reservas expiradas de esa mesa en MySQL (para mantener consistencia de mesa)
         await SqlReserva.limpiarExpiradas(id_mesa);
-        
+
         // Limpiar en MongoDB también (expiradas y activas)
         const ahora = new Date();
         await MongoReserva.updateMany(
@@ -50,10 +61,12 @@ exports.crearReserva = async (req, res) => {
             { $set: { estado: 'finalizada' } }
         );
 
-        // 2. Validar disponibilidad en MongoDB
+        // 2. Validar disponibilidad en MongoDB (una mesa "por_cobrar" sigue
+        // ocupada: el cliente anterior ya pidió la cuenta pero el admin
+        // todavía no confirma el pago, así que no se puede re-reservar)
         const tieneReservaActiva = await MongoReserva.findOne({
             mesa: id_mesa,
-            estado: { $in: ['pendiente', 'confirmada'] },
+            estado: { $in: ['pendiente', 'confirmada', 'por_cobrar'] },
             $or: [
                 { expiracion: null },
                 { expiracion: { $gt: ahora } }
@@ -78,17 +91,17 @@ exports.crearReserva = async (req, res) => {
         // 4. Crear en MySQL (Sincronización Dual)
         let mysqlId = null;
         try {
-            mysqlId = await SqlReserva.create({ 
-                id_mesa: parseInt(id_mesa), 
-                cliente_id: String(cliente_id), 
-                nombre_cliente, 
-                expiracion 
+            mysqlId = await SqlReserva.create({
+                id_mesa: parseInt(id_mesa),
+                cliente_id: String(cliente_id),
+                nombre_cliente,
+                expiracion
             });
-            
+
             // Actualizar la referencia de MySQL en MongoDB
             reservaGuardada.mysql_id = mysqlId;
             await reservaGuardada.save();
-            
+
             if (global.logger) global.logger.info(`Reserva dual sincronizada exitosamente. MongoID: ${reservaGuardada._id}, MySQL ID: ${mysqlId}`);
         } catch (sqlError) {
             if (global.logger) global.logger.error(`Fallo al replicar reserva en MySQL: ${sqlError.message}`);
@@ -103,12 +116,12 @@ exports.crearReserva = async (req, res) => {
         }
 
         // 6. Notificar en tiempo real vía WebSockets
-        broadcast('mesa-ocupada', { 
-            id_mesa: parseInt(id_mesa), 
-            id_reserva: mysqlId || reservaGuardada._id, 
-            expiracion, 
-            nombre_cliente, 
-            cliente_id 
+        broadcast('mesa-ocupada', {
+            id_mesa: parseInt(id_mesa),
+            id_reserva: mysqlId || reservaGuardada._id,
+            expiracion,
+            nombre_cliente,
+            cliente_id
         });
 
         // 7. Publicar evento a RabbitMQ: lo recogen notificaciones.q (email/SMS
@@ -127,9 +140,9 @@ exports.crearReserva = async (req, res) => {
             programarExpiracionReserva(mysqlId || reservaGuardada._id, parseInt(id_mesa), expiracion);
         }
 
-        res.status(201).json({ 
-            success: true, 
-            message: "Reserva creada exitosamente", 
+        res.status(201).json({
+            success: true,
+            message: "Reserva creada exitosamente",
             id_reserva: mysqlId || reservaGuardada._id,
             id_mesa: parseInt(id_mesa),
             expiracion
@@ -158,17 +171,8 @@ exports.obtenerReservaPorId = async (req, res) => {
     const { id } = req.params;
     try {
         if (global.logger) global.logger.info(`Buscando reserva con ID: ${id}`);
-        
-        let reserva = null;
-        // Intentar buscar como MongoDB ObjectId
-        if (id.match(/^[0-9a-fA-F]{24}$/)) {
-            reserva = await MongoReserva.findById(id);
-        }
-        
-        // Si no se encuentra o no es ObjectId, intentar buscar por mysql_id
-        if (!reserva) {
-            reserva = await MongoReserva.findOne({ mysql_id: Number(id) || -1 });
-        }
+
+        const reserva = await resolverReserva(id);
 
         if (!reserva) {
             if (global.logger) global.logger.warn(`Reserva no encontrada con ID: ${id}`);
@@ -188,14 +192,8 @@ exports.actualizarReserva = async (req, res) => {
     const { id_mesa, expiracion, estado } = req.body;
     try {
         if (global.logger) global.logger.info(`Actualizando reserva con ID: ${id}`);
-        
-        let reserva = null;
-        if (id.match(/^[0-9a-fA-F]{24}$/)) {
-            reserva = await MongoReserva.findById(id);
-        }
-        if (!reserva) {
-            reserva = await MongoReserva.findOne({ mysql_id: Number(id) || -1 });
-        }
+
+        const reserva = await resolverReserva(id);
 
         if (!reserva) {
             if (global.logger) global.logger.warn(`Reserva a actualizar no encontrada: ${id}`);
@@ -234,14 +232,8 @@ exports.eliminarReserva = async (req, res) => {
     const { id } = req.params;
     try {
         if (global.logger) global.logger.info(`Eliminando reserva con ID: ${id}`);
-        
-        let reserva = null;
-        if (id.match(/^[0-9a-fA-F]{24}$/)) {
-            reserva = await MongoReserva.findById(id);
-        }
-        if (!reserva) {
-            reserva = await MongoReserva.findOne({ mysql_id: Number(id) || -1 });
-        }
+
+        const reserva = await resolverReserva(id);
 
         if (!reserva) {
             if (global.logger) global.logger.warn(`Reserva a eliminar no encontrada: ${id}`);
@@ -249,7 +241,7 @@ exports.eliminarReserva = async (req, res) => {
         }
 
         const mysqlId = reserva.mysql_id;
-        
+
         // Eliminar de MongoDB
         await MongoReserva.findByIdAndDelete(reserva._id);
 
@@ -270,33 +262,48 @@ exports.eliminarReserva = async (req, res) => {
     }
 };
 
-// 6. FINALIZAR RESERVA (PUT /api/reservas/:id/finalizar)
+// 6. PEDIR CUENTA / SOLICITAR CIERRE (PUT /api/reservas/:id/finalizar)
+//
+// A pesar del nombre de la ruta (se mantiene por compatibilidad con el
+// frontend), esto YA NO finaliza la reserva directamente: la deja en
+// estado 'por_cobrar'. La mesa sigue ocupada (no se libera) hasta que un
+// admin confirma el pago desde el dashboard (facturaController.confirmarPagoAdmin),
+// que es quien de verdad la marca 'finalizada' y libera la mesa.
+//
+// Antes esta ruta pasaba la reserva directo a 'finalizada' y liberaba la
+// mesa de inmediato, lo que hacía que desapareciera de la cola de
+// "reservas pendientes de pago" del admin (que filtraba por estado
+// 'pendiente') antes de que se le pudiera cobrar — ver AUDITORIA.md.
 exports.finalizarReserva = async (req, res) => {
     try {
         const { id } = req.params;
         const { id_mesa } = req.body;
-        
+
         // Identidad del usuario desde el JWT
         const cliente_id_token = req.userId;
 
-        if (global.logger) global.logger.info(`Finalizando reserva con ID: ${id} para mesa: ${id_mesa}`);
+        if (global.logger) global.logger.info(`Solicitando cuenta para reserva ${id}, mesa: ${id_mesa}`);
 
         // 1. Buscar en MongoDB por ID de Mongo o ID de MySQL
-        let reserva = null;
-        if (id.match(/^[0-9a-fA-F]{24}$/)) {
-            reserva = await MongoReserva.findById(id);
-        }
-        if (!reserva) {
-            reserva = await MongoReserva.findOne({ mysql_id: Number(id) || -1 });
-        }
+        const reserva = await resolverReserva(id);
 
         if (!reserva) {
-            if (global.logger) global.logger.warn(`Reserva no encontrada al intentar finalizar: ${id}`);
+            if (global.logger) global.logger.warn(`Reserva no encontrada al pedir cuenta: ${id}`);
             return res.status(404).json({ success: false, message: 'La reserva no existe' });
         }
 
+        // 1.1 Evitar volver a pedir la cuenta de una reserva ya cerrada o ya solicitada
+        if (['finalizada', 'cancelada', 'por_cobrar'].includes(reserva.estado)) {
+            const mensajes = {
+                por_cobrar: 'Ya solicitaste la cuenta para esta mesa; espera a que el administrador confirme el pago',
+                finalizada: 'La reserva ya fue finalizada',
+                cancelada: 'La reserva ya fue cancelada'
+            };
+            return res.status(400).json({ success: false, message: mensajes[reserva.estado] });
+        }
+
         if (id_mesa && parseInt(reserva.mesa) !== parseInt(id_mesa)) {
-            if (global.logger) global.logger.warn(`Discrepancia de mesa en finalización: Solicitada mesa ${id_mesa}, Reserva corresponde a mesa ${reserva.mesa}`);
+            if (global.logger) global.logger.warn(`Discrepancia de mesa al pedir cuenta: Solicitada mesa ${id_mesa}, Reserva corresponde a mesa ${reserva.mesa}`);
             return res.status(400).json({ success: false, message: 'La reserva no corresponde a la mesa indicada' });
         }
 
@@ -305,60 +312,75 @@ exports.finalizarReserva = async (req, res) => {
         const idToken = String(cliente_id_token || '').trim();
 
         if (idBD !== idToken) {
-            if (global.logger) global.logger.warn(`Usuario no autorizado intentando finalizar reserva. Dueño: ${idBD}, Solicitante: ${idToken}`);
-            return res.status(403).json({ 
-                success: false, 
-                message: 'La reserva pertenece a otro cliente y no tienes permisos para finalizarla',
+            if (global.logger) global.logger.warn(`Usuario no autorizado intentando pedir cuenta de una reserva ajena. Dueño: ${idBD}, Solicitante: ${idToken}`);
+            return res.status(403).json({
+                success: false,
+                message: 'La reserva pertenece a otro cliente y no tienes permisos sobre ella',
             });
         }
-        
+
         // 3. Actualizar en MongoDB
-        reserva.estado = 'finalizada';
+        reserva.estado = 'por_cobrar';
         await reserva.save();
 
         // 4. Actualizar en MySQL (Sincronización Dual)
         const targetMysqlId = reserva.mysql_id || id;
         try {
-            await SqlReserva.updateEstado(targetMysqlId, 'finalizada');
-            if (global.logger) global.logger.info(`Reserva dual marcada como finalizada en MySQL. ID: ${targetMysqlId}`);
+            await SqlReserva.updateEstado(targetMysqlId, 'por_cobrar');
+            if (global.logger) global.logger.info(`Reserva dual marcada como por_cobrar en MySQL. ID: ${targetMysqlId}`);
         } catch (sqlError) {
-            if (global.logger) global.logger.error(`Error al actualizar estado en MySQL a finalizada: ${sqlError.message}`);
+            if (global.logger) global.logger.error(`Error al actualizar estado en MySQL a por_cobrar: ${sqlError.message}`);
         }
-        
+
         // 5. Registrar evento de trazabilidad
         try {
-            await Evento.registrar('FINALIZAR_RESERVA', 'HTTP', `Reserva ${targetMysqlId} marcada como finalizada`);
+            await Evento.registrar('SOLICITAR_CUENTA', 'HTTP', `Reserva ${targetMysqlId} solicitó la cuenta (por_cobrar)`);
         } catch (err) {
             if (global.logger) global.logger.error(`Error al registrar evento: ${err.message}`);
         }
-        
-        // 6. Avisar por WebSockets
+
+        // 6. Avisar por WebSockets: la mesa NO se libera, solo cambia de
+        // apariencia (de "ocupada" a "esperando cobro") para todos los clientes
         const mesaId = id_mesa || reserva.mesa;
         if (mesaId) {
-            broadcast('mesa-liberada', { id_mesa: parseInt(mesaId) });
+            broadcast('mesa-por-cobrar', { id_mesa: parseInt(mesaId), id_reserva: targetMysqlId });
         }
 
         // 7. Publicar evento a RabbitMQ (notificaciones + auditoría)
-        publicarEvento('reserva.finalizada', {
+        publicarEvento('reserva.por_cobrar', {
             id_reserva: targetMysqlId,
             id_mesa: mesaId ? parseInt(mesaId) : undefined,
             cliente_id: idBD
         });
 
-        res.json({ success: true, message: "Reserva finalizada correctamente" });
+        res.json({ success: true, message: "Cuenta solicitada. Un administrador confirmará el pago en caja." });
     } catch (error) {
         if (global.logger) global.logger.error(`[reservaController.finalizarReserva] Error: ${error.message}`);
         res.status(500).json({ success: false, error: error.message });
     }
 };
 
-// 7. OBTENER RESERVAS PENDIENTES (GET /api/reservas/admin/pendientes)
+// 7. OBTENER RESERVAS PENDIENTES DE COBRO (GET /api/reservas/admin/pendientes)
+// Incluye tanto las recién creadas ('pendiente', el admin puede cobrarlas
+// en cualquier momento) como las que el cliente ya marcó 'por_cobrar'
+// pidiendo la cuenta desde su mesa.
 exports.obtenerReservasPendientes = async (req, res) => {
     try {
-        if (global.logger) global.logger.info('Consultando reservas pendientes desde MongoDB');
-        const reservas = await MongoReserva.find({ estado: 'pendiente' }).sort({ createdAt: -1 });
+        if (global.logger) global.logger.info('Consultando reservas pendientes de cobro desde MongoDB');
+        const reservas = await MongoReserva.find({ estado: { $in: ['pendiente', 'por_cobrar'] } }).sort({ createdAt: -1 });
         const compatibiles = reservas.map(mapForCompatibility);
-        res.json({ success: true, data: compatibiles });
+
+        // Enriquecer con numero_mesa/zona: mapForCompatibility no los trae
+        // (viene de Mongo, no del JOIN que sí usa SqlReserva.getByEstado),
+        // así que el dashboard admin los mostraba como "undefined".
+        const mesas = await Mesa.getAll();
+        const mesaPorId = new Map(mesas.map((m) => [m.id_mesa, m]));
+        const enriquecidas = compatibiles.map((r) => {
+            const mesa = mesaPorId.get(parseInt(r.id_mesa));
+            return { ...r, numero_mesa: mesa?.numero_mesa || null, zona: mesa?.zona || null };
+        });
+
+        res.json({ success: true, data: enriquecidas });
     } catch (error) {
         if (global.logger) global.logger.error(`[reservaController.obtenerReservasPendientes] Error: ${error.message}`);
         res.status(500).json({ success: false, error: error.message });
@@ -369,9 +391,9 @@ exports.obtenerReservasPendientes = async (req, res) => {
 exports.liberarTodasLasMesas = async (req, res) => {
     try {
         if (global.logger) global.logger.info('Iniciando liberación masiva de todas las mesas en MongoDB y MySQL');
-        
+
         // Obtener reservas activas de MongoDB
-        const reservasActivas = await MongoReserva.find({ estado: { $in: ['pendiente', 'confirmada'] } });
+        const reservasActivas = await MongoReserva.find({ estado: { $in: ['pendiente', 'confirmada', 'por_cobrar'] } });
         const mesasLiberadas = new Set();
 
         for (const r of reservasActivas) {
@@ -393,7 +415,8 @@ exports.liberarTodasLasMesas = async (req, res) => {
         try {
             const pendientesSQL = await SqlReserva.getByEstado('pendiente');
             const confirmadasSQL = await SqlReserva.getByEstado('confirmada');
-            const SQLActivas = [...pendientesSQL, ...confirmadasSQL];
+            const porCobrarSQL = await SqlReserva.getByEstado('por_cobrar');
+            const SQLActivas = [...pendientesSQL, ...confirmadasSQL, ...porCobrarSQL];
 
             for (const r of SQLActivas) {
                 await SqlReserva.updateEstado(r.id_reserva, 'finalizada');

@@ -9,7 +9,9 @@
     "setup:rabbit": "node backend/scripts/setup-rabbitmq.js",
     "consume:notificaciones": "node backend/consumers/notificacionesConsumer.js",
     "consume:auditoria": "node backend/consumers/auditoriaConsumer.js",
-    "consume:expiracion": "node backend/consumers/expiracionConsumer.js"
+    "consume:expiracion": "node backend/consumers/expiracionConsumer.js",
+    "reconciliar": "node backend/scripts/reconciliar.js",
+    "make-admin": "node backend/scripts/promoverAdmin.js"
   },
   "repository": {
     "type": "git",

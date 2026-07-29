@@ -1,14 +1,17 @@
 /* =========================================
    UI/UX: Pantalla de Autenticación (Split dinámico)
-   Paleta: Blanco, Gris Oscuro, Rojo Tomate, Verde Orgánico
+   Usa los mismos design tokens que App.css (:root definido ahí,
+   disponible globalmente porque Auth.jsx siempre se renderiza dentro de
+   App.jsx) para que login/registro se sientan parte de la misma marca
+   que la app de reservas, no una pantalla aparte.
    ========================================= */
 
 .auth-layout {
   display: flex;
   height: 100vh;
   width: 100vw;
-  background-color: #ffffff;
-  color: #333333;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
   font-family: 'Inter', system-ui, sans-serif;
   overflow: hidden;
   transition: all 0.4s ease;
@@ -26,7 +29,7 @@
   align-items: center;
   justify-content: center;
   padding: 40px;
-  background-color: #ffffff;
+  background-color: var(--bg-page);
 }
 
 .auth-card {
@@ -47,22 +50,28 @@
 }
 
 .auth-brand h1 {
-  color: #D32F2F; /* Rojo Tomate */
+  font-family: 'Playfair Display', serif;
+  font-weight: 600;
   margin: 0;
   font-size: 2.2rem;
-  letter-spacing: -1px;
+  letter-spacing: -0.5px;
+  background: linear-gradient(135deg, var(--gold-light), var(--gold));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
 }
 
 .auth-card h2 {
-  font-size: 1.8rem;
-  font-weight: 700;
+  font-family: 'Playfair Display', serif;
+  font-size: 1.7rem;
+  font-weight: 600;
   margin-bottom: 8px;
-  color: #212121;
+  color: var(--text-primary);
 }
 
 .auth-subtitle {
-  font-size: 0.95rem;
-  color: #757575;
+  font-size: 0.92rem;
+  color: var(--text-secondary);
   margin-bottom: 30px;
 }
 
@@ -72,66 +81,139 @@
 
 .auth-input {
   width: 100%;
-  padding: 14px 16px;
-  background-color: #f9f9f9;
-  border: 1px solid #e0e0e0;
-  border-radius: 8px;
+  padding: 13px 16px;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
   font-size: 0.95rem;
-  color: #212121;
+  font-family: 'Inter', sans-serif;
+  color: var(--text-primary);
   outline: none;
-  transition: all 0.2s ease;
+  transition: var(--transition);
+}
+
+.auth-input::placeholder {
+  color: var(--text-muted);
 }
 
 .auth-input:focus {
-  border-color: #D32F2F;
-  background-color: #ffffff;
-  box-shadow: 0 0 0 3px rgba(211, 47, 47, 0.1);
+  border-color: var(--gold);
+  background: rgba(201,168,76,0.06);
+  box-shadow: 0 0 0 3px rgba(201,168,76,0.12);
 }
 
 .btn-auth-primary {
   width: 100%;
-  padding: 15px;
-  background-color: #D32F2F; /* Rojo Tomate */
-  color: #ffffff;
+  padding: 14px;
+  background: linear-gradient(135deg, var(--gold) 0%, #a87c30 100%);
+  color: #0e0f13;
   border: none;
-  border-radius: 8px;
-  font-size: 1rem;
-  font-weight: 600;
+  border-radius: var(--radius-sm);
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
   cursor: pointer;
-  transition: background-color 0.2s ease, transform 0.1s ease;
+  transition: var(--transition);
   margin-top: 15px;
 }
 
-.btn-auth-primary:hover {
-  background-color: #B71C1C; /* Rojo más oscuro al pasar el cursor */
+.btn-auth-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--gold-light) 0%, var(--gold) 100%);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-gold);
 }
 
-.btn-auth-primary:active {
-  transform: scale(0.98);
+.btn-auth-primary:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.btn-auth-primary:disabled {
+  background: #2a2d3a;
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 22px 0;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.btn-google {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px;
+  background-color: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 0.9rem;
+  font-family: 'Inter', sans-serif;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.btn-google:hover {
+  border-color: var(--gold-border);
+  background: rgba(201,168,76,0.06);
 }
 
 .auth-toggle {
   text-align: center;
-  font-size: 0.9rem;
-  color: #757575;
-  margin-top: 30px;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  margin-top: 28px;
 }
 
 .auth-toggle span {
-  color: #2E7D32; /* Verde Lechuga para resaltar el enlace alternativo */
+  color: var(--gold-light);
   font-weight: 600;
   cursor: pointer;
   transition: color 0.2s ease;
 }
 
 .auth-toggle span:hover {
-  color: #1B5E20;
+  color: var(--gold);
   text-decoration: underline;
 }
 
 /* Alertas */
-.auth-error { background-color: #FFEBEE; color: #C62828; padding: 12px; border-radius: 6px; font-size: 0.85rem; margin-bottom: 20px; border-left: 4px solid #C62828; }
-.auth-success { background-color: #E8F5E9; color: #2E7D32; padding: 12px; border-radius: 6px; font-size: 0.85rem; margin-bottom: 20px; border-left: 4px solid #2E7D32; }
+.auth-error {
+  background: var(--danger-bg);
+  color: var(--danger);
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  margin-bottom: 20px;
+  border-left: 3px solid var(--danger);
+}
+
+.auth-success {
+  background: var(--success-bg);
+  color: var(--success);
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  margin-bottom: 20px;
+  border-left: 3px solid var(--success);
+}
 
 /* Panel de Imagen */
 .auth-image-side {
@@ -140,6 +222,14 @@
   margin: 0;
   position: relative;
   overflow: hidden;
+}
+
+.auth-image-side::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(28,31,40,0.35), rgba(14,15,19,0.55));
+  pointer-events: none;
 }
 
 .auth-hero-img {
@@ -151,10 +241,10 @@
 
 /* Responsividad: Apilar verticalmente en móviles */
 @media (max-width: 768px) {
-  .auth-layout, .auth-layout.reverse-layout { 
-    flex-direction: column; 
+  .auth-layout, .auth-layout.reverse-layout {
+    flex-direction: column;
   }
-  .auth-image-side { 
+  .auth-image-side {
     flex: 0.4; /* En móviles muestra un tercio de imagen arriba */
   }
   .auth-form-side {

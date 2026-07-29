@@ -144,6 +144,18 @@ body {
   letter-spacing: 1px;
 }
 
+.role-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--gold-light);
+  background: var(--gold-dim);
+  border: 1px solid var(--gold-border);
+  padding: 3px 9px;
+  border-radius: 20px;
+}
+
 .header-clock {
   font-size: 0.88rem;
   font-weight: 600;
@@ -432,6 +444,23 @@ body {
   box-shadow: 0 6px 18px rgba(201,168,76,0.40);
 }
 
+/* Mesa ocupada que ya pidió la cuenta: distinta de "ocupada" (roja) para
+   que se note que está esperando el cobro del admin, no disponible para
+   nadie más pero tampoco requiere atención del mesero todavía */
+.mesa.por_cobrar {
+  background: #4a3308;
+  border: 1.5px solid #b8842a;
+  color: #f0c869;
+  cursor: not-allowed;
+}
+
+.mesa-icon-cobro {
+  font-size: 0.6rem;
+  font-weight: 800;
+  margin-top: 1px;
+  color: #f0c869;
+}
+
 /* Timer */
 .timer {
   font-size: 0.58rem;
@@ -632,25 +661,17 @@ body {
   box-shadow: none;
 }
 
-/* Selector de metodo de pago con estilo coherente al boton dorado */
-.metodo-select {
-  padding: 10px 12px;
+/* Hint: pedir la cuenta ahora se hace haciendo clic en la propia mesa
+   ocupada, no desde un botón aparte en el panel */
+.hint-pedir-cuenta {
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: var(--gold-dim);
+  border: 1px dashed var(--gold-border);
   border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, var(--gold) 0%, #a87c30 100%);
-  color: #0e0f13;
-  border: none;
-  font-weight: 700;
-  font-size: 0.92rem;
-  cursor: pointer;
-  outline: none;
-}
-.metodo-select option { background: var(--bg-card); color: var(--text-primary); }
-.metodo-select:focus { box-shadow: var(--shadow-gold); }
-
-.metodo-select:disabled {
-  background: #2a2d3a;
-  color: var(--text-muted);
-  cursor: not-allowed;
+  color: var(--gold-light);
+  font-size: 0.82rem;
+  text-align: center;
 }
 
 /* Spinner */
@@ -662,6 +683,29 @@ body {
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
   display: inline-block;
+}
+
+.spinner-lg {
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--border-strong);
+  border-top-color: var(--gold);
+}
+
+/* Estado de carga del plano de mesas */
+.plano-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  background: rgba(10,12,18,0.55);
+  backdrop-filter: blur(3px);
 }
 
 @keyframes spin {

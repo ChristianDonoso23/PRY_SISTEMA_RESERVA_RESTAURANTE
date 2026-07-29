@@ -67,7 +67,9 @@ async function procesarExpiracion(evento, ch) {
     console.log(`[expiracion-worker] Reserva ${idReserva} (mesa ${idMesa}) expirada automáticamente`);
 
     // 3. Avisar a las réplicas del backend para que liberen la mesa en tiempo real
-    ch.publish(EVENTS_EXCHANGE, 'reserva.expirada', Buffer.from(JSON.stringify({ idMesa, idReserva })), {
+    // (id_mesa/id_reserva en snake_case: es la convención que usa el resto
+    // del proyecto y la que lee realtimeBridge.js)
+    ch.publish(EVENTS_EXCHANGE, 'reserva.expirada', Buffer.from(JSON.stringify({ id_mesa: idMesa, id_reserva: idReserva })), {
         persistent: true,
         contentType: 'application/json',
     });

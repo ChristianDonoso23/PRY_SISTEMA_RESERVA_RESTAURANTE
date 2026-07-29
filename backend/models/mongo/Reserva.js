@@ -19,7 +19,7 @@ const reservaSchema = new mongoose.Schema({
     },
     estado: {
         type: String,
-        enum: ['pendiente', 'confirmada', 'finalizada', 'cancelada'],
+        enum: ['pendiente', 'confirmada', 'por_cobrar', 'finalizada', 'cancelada'],
         default: 'pendiente'
     },
     mysql_id: {

@@ -1,26 +1,32 @@
 const db = require('../config/db');
 
+const FECHA_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
 exports.getStats = async (req, res) => {
     try {
-        // Aceptar fecha del query string (ej: ?date=2025-05-18) o usar hoy
+        // Aceptar fecha del query string (ej: ?date=2025-05-18) o usar hoy.
+        // Se valida el formato y siempre se pasa como parámetro (nunca
+        // concatenado al SQL) para evitar inyección SQL.
         const dateParam = req.query.date;
-        const targetDate = dateParam ? `'${dateParam}'` : 'CURDATE()';
-        
+        const fechaValida = typeof dateParam === 'string' && FECHA_REGEX.test(dateParam) ? dateParam : null;
+        const fechaSQL = fechaValida ? '?' : 'CURDATE()';
+        const fechaParams = fechaValida ? [fechaValida] : [];
+
         // Mesas ocupadas actualmente (siempre estado actual, no filtrado por fecha)
-        const [mesasOcupadas] = await db.query('SELECT COUNT(*) as total FROM reservas WHERE estado IN ("pendiente", "confirmada")');
-        
+        const [mesasOcupadas] = await db.query('SELECT COUNT(*) as total FROM reservas WHERE estado IN ("pendiente", "confirmada", "por_cobrar")');
+
         // Ingresos del día especificado vs histórico total
-        const [ingresosTodayResult] = await db.query(`SELECT SUM(total_pagado) as total FROM facturas WHERE DATE(fecha_pago) = ${targetDate}`);
+        const [ingresosTodayResult] = await db.query(`SELECT SUM(total_pagado) as total FROM facturas WHERE DATE(fecha_pago) = ${fechaSQL}`, fechaParams);
         const [ingresosTotal] = await db.query('SELECT SUM(total_pagado) as total FROM facturas');
-        
+
         // Reservas hechas en el día especificado
-        const [reservasHoy] = await db.query(`SELECT COUNT(*) as total FROM reservas WHERE DATE(fecha_reserva) = ${targetDate}`);
+        const [reservasHoy] = await db.query(`SELECT COUNT(*) as total FROM reservas WHERE DATE(fecha_reserva) = ${fechaSQL}`, fechaParams);
 
         // Total de mesas (para mostrar en el dashboard)
         const [totalMesas] = await db.query('SELECT COUNT(*) as total FROM mesas');
 
         // Eventos del día especificado vs histórico total
-        const [eventosTodayResult] = await db.query(`SELECT COUNT(*) as total FROM eventos WHERE DATE(fecha_evento) = ${targetDate}`);
+        const [eventosTodayResult] = await db.query(`SELECT COUNT(*) as total FROM eventos WHERE DATE(fecha_evento) = ${fechaSQL}`, fechaParams);
         const [eventosTotal] = await db.query('SELECT COUNT(*) as total FROM eventos');
 
         const total_mesas = totalMesas[0].total || 0;
@@ -45,6 +51,7 @@ exports.getStats = async (req, res) => {
             }
         });
     } catch (error) {
+        if (global.logger) global.logger.error(`[dashboardController.getStats] Error: ${error.message}`);
         res.status(500).json({ success: false, message: "Error al cargar dashboard", error: error.message });
     }
 };

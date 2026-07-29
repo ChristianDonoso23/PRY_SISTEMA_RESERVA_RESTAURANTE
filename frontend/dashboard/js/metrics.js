@@ -1,12 +1,31 @@
 (function (global) {
 	const API = '/api';
 
+	// Todos los endpoints del dashboard requieren JWT de administrador
+	// (ver AUDITORIA.md). El login real vive en adminAuth.js; acá solo
+	// leemos el token que haya guardado.
+	function authHeaders() {
+		const token = localStorage.getItem('token');
+		return token ? { 'Authorization': `Bearer ${token}` } : {};
+	}
+
+	// Fetch autenticado compartido: si el token expiró o el rol ya no
+	// alcanza (401/403), avisa a adminAuth.js para que regrese al login
+	// en vez de dejar el dashboard mostrando ceros en silencio.
+	async function apiFetch(url) {
+		const res = await fetch(url, { headers: authHeaders() });
+		if (res.status === 401 || res.status === 403) {
+			window.dispatchEvent(new CustomEvent('admin:unauthorized'));
+			throw new Error('No autorizado');
+		}
+		if (!res.ok) throw new Error('Error de red');
+		return res.json();
+	}
+
 	async function fetchDashboard(date) {
 		try {
 			const url = date ? `${API}/dashboard?date=${date}` : `${API}/dashboard`;
-			const res = await fetch(url);
-			if (!res.ok) throw new Error('Error');
-			const data = await res.json();
+			const data = await apiFetch(url);
 			return data.data || { mesas_ocupadas: 0, ingresos_hoy: 0, reservas_hoy: 0 };
 		} catch {
 			return { mesas_ocupadas: 0, ingresos_hoy: 0, reservas_hoy: 0 };
@@ -15,9 +34,7 @@
 
 	async function fetchMesas() {
 		try {
-			const res = await fetch(`${API}/mesas`);
-			if (!res.ok) throw new Error('Error');
-			const data = await res.json();
+			const data = await apiFetch(`${API}/mesas`);
 			return data.data || [];
 		} catch {
 			return [];
@@ -27,9 +44,7 @@
 	async function fetchEventos(date) {
 		try {
 			const url = date ? `${API}/eventos?date=${date}` : `${API}/eventos`;
-			const res = await fetch(url);
-			if (!res.ok) throw new Error('Error');
-			const data = await res.json();
+			const data = await apiFetch(url);
 			return data.data || [];
 		} catch {
 			return [];
